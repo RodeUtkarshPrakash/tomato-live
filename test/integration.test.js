@@ -238,3 +238,18 @@ test('compatible orders share a two-order route; incompatible trips wait; surge 
   assert.equal((await f.offers(r)).some(o=>o.order_id===different.id),false);
   assert.ok([...surgeZones(f.backend.db).values()].some(z=>z.ready_demand>=1&&z.pressure>0));
 });
+
+test('demo rider is unavailable until its first real location ping',async t=>{
+  const f=await fixture(t,{demoEnabled:true,demoPassword:'test-pass-123'});
+  const login=await f.call('POST','/api/auth/login',null,{email:'rider@tomato.demo',password:'test-pass-123'});
+  assert.equal(login.status,200);
+  const demo=login.body;
+  assert.equal(f.backend.db.prepare('SELECT last_seen FROM rider_locations WHERE rider_id=?').get(demo.id),undefined);
+  const actors=await f.actors({riders:1});
+  await f.ping(actors.riders[0],{lat:near.lat+.001,lng:near.lng});
+  const order=await f.ready(actors);
+  assert.equal((await f.waitOffer(actors.riders[0],order.id)).order_id,order.id);
+  assert.deepEqual(await f.offers(demo),[]);
+  assert.equal((await f.ping(demo,near)).status,200);
+  assert.ok(f.backend.db.prepare('SELECT last_seen FROM rider_locations WHERE rider_id=?').get(demo.id));
+});
