@@ -2,7 +2,7 @@
 
 ## 1. Deployment and module diagram
 
-One long-running Node.js 24/Express process, one SQLite database on a persistent local volume. The worker runs independently from incoming requests via a background timer. A job is persisted atomically with the READY state; the HTTP route returns without running rider matching.
+One Node.js 24/Express process and one SQLite database. Durable deployment requires a persistent local volume; the current Render Free evaluation service has ephemeral storage and can spin down when idle. A single always-on service with an attached disk is the recommended durable configuration. The worker runs independently from incoming requests via a background timer. A job is persisted atomically with the READY state; the HTTP route returns without running rider matching.
 
 ```mermaid
 flowchart TD
@@ -183,9 +183,9 @@ The worker polls due jobs every 150ms, in batches of up to 200. Each individual 
 
 ## 4. Location pipeline and scaling
 
-The rider location endpoint is a single row upsert keyed by rider ID. Database triggers maintain a spatial R-tree in the same write transaction. Only the latest point is stored; there is no unbounded history of 5-second pings. Last-seen is server reception time, indexed; a point older than 60 seconds is not eligible. R-tree bounding-box filtering reduces the candidate set; precise Haversine distance then verifies radius and sorts nearest first. This avoids scanning all historical location records. SQLite is built in to Node 24, eliminating external service setup while still providing durable indexed lookup.
+The rider location endpoint is a single row upsert keyed by rider ID. Database triggers maintain a spatial R-tree in the same write transaction. Only the latest point is stored; there is no unbounded history of 5-second pings. Last-seen is server reception time, indexed; a point older than 60 seconds is not eligible. R-tree bounding-box filtering reduces the candidate set; precise Haversine distance then verifies radius and sorts nearest first. Dispatch checks capacity and route compatibility in ranked order, stopping as soon as the nearest eligible rider is found rather than checking every candidate. The demo rider remains offline until a real location ping. This avoids scanning all historical location records. SQLite is built in to Node 24, eliminating external service setup while still providing durable indexed lookup.
 
-At 100 riders pinging every five seconds, expected average ingestion is 20 writes/sec. At 50,000 daily orders average creation is about 0.58/sec, though peak traffic may be far higher. The local benchmark validates 300-order bursts, not full production scale. One host avoids cross-machine SQLite locks; persistent volume is essential. For horizontal scaling, use Redis GEOSEARCH + ephemeral heartbeat timestamps for locations; PostgreSQL atomic assignment with ordered row-level locks and unique indexes; dedicated queue workers; shared pub/sub for SSE routing.
+At 100 riders pinging every five seconds, expected average ingestion is 20 writes/sec. At 50,000 daily orders average creation is about 0.58/sec, though peak traffic may be far higher. The local benchmark validates 300-order bursts, not full production scale. One host avoids cross-machine SQLite locks; a persistent volume is essential for data survival across restarts; free Render does not support such a volume. For horizontal scaling, use Redis GEOSEARCH + ephemeral heartbeat timestamps for locations; PostgreSQL atomic assignment with ordered row-level locks and unique indexes; dedicated queue workers; shared pub/sub for SSE routing.
 
 ## 5. SSE and ETA
 
