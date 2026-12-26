@@ -22,7 +22,7 @@ function routeCompatible(db,riderId,order,t){
   return other.every(o=>compatibleRoute(o,order));
 }
 
-export function nearestRiders(db,order,radius,t,{batching=true}={}) {
+export function nearestRiders(db,order,radius,t,{batching=true,limit=Infinity}={}) {
   const center={lat:order.pickup_lat,lng:order.pickup_lng};
   const dLat=radius/110.5;
   const dLng=Math.min(360,radius/(110.0*Math.max(0.001,Math.cos(center.lat*Math.PI/180))));
@@ -34,9 +34,19 @@ export function nearestRiders(db,order,radius,t,{batching=true}={}) {
     AND l.last_seen>? AND a.role='rider' AND a.capacity>0
     AND NOT EXISTS(SELECT 1 FROM offers o WHERE o.order_id=? AND o.rider_id=l.rider_id AND o.expires_at>?)`)
     .all(center.lat+dLat,center.lat-dLat,crossing?180:center.lng+dLng,crossing?-180:center.lng-dLng,t-60000,order.id,t-60000);
-  return rows.map(row=>({...row,km:distance(center,row)}))
-    .filter(row=>{if(row.km>radius)return false;const load=riderLoad(db,row.rider_id,t);return load<row.capacity&&(!batching||load===0||routeCompatible(db,row.rider_id,order,t));})
+  // Rank by exact distance before consulting capacity/route constraints.
+  // A dispatch only needs the first eligible rider, so stop once found.
+  const ranked=rows.map(row=>({...row,km:distance(center,row)}))
+    .filter(row=>row.km<=radius)
     .sort((a,b)=>a.km-b.km||a.rider_id.localeCompare(b.rider_id));
+  const eligible=[];
+  for(const row of ranked){
+    const load=riderLoad(db,row.rider_id,t);
+    if(load>=row.capacity||(batching&&load>0&&!routeCompatible(db,row.rider_id,order,t)))continue;
+    eligible.push(row);
+    if(eligible.length>=limit)break;
+  }
+  return eligible;
 }
 
 export function dispatchOne(db,id,{radiusKm=5,offerMs=30000,retryMs=1000,batching=true}={}){
@@ -53,7 +63,7 @@ export function dispatchOne(db,id,{radiusKm=5,offerMs=30000,retryMs=1000,batchin
       db.prepare("UPDATE offers SET status='EXPIRED' WHERE id=? AND status='PENDING'").run(pending.id);
       orderEvent(db,id,'offer_expired',{offer_id:pending.id});
     }
-    const nearest=nearestRiders(db,order,radiusKm,t,{batching})[0];
+    const nearest=nearestRiders(db,order,radiusKm,t,{batching,limit:1})[0];
     if(!nearest){
       db.prepare('UPDATE dispatch_jobs SET due_at=?,attempts=attempts+1 WHERE order_id=?').run(t+retryMs,id);
       return null;
