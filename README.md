@@ -11,7 +11,7 @@ npm ci
 cp .env.example .env
 ```
 
-Windows PowerShell: use `Copy-Item .env.example .env`. Generate a random JWT secret:
+Windows Command Prompt: use `copy .env.example .env`. Windows PowerShell: use `Copy-Item .env.example .env`. Generate a random JWT secret:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -32,12 +32,21 @@ npm run simulate -- --orders 300 --riders 100
 - The simulator defaults to its own temporary database and server; it does not touch your application database.
 - Building/running with Docker is also supported. Supply environment variables and a writable volume for `DB_PATH`.
 
-## Deployment (Railway, one always-on replica)
+## Deployment (Render, one replica)
 
-1. Create a **new public GitHub repository** after the competition brief unlock date. Push the contents of this directory, including `package-lock.json`, `README.md`, `ARCHITECTURE.md`, deployment files, tests and scripts.
-2. Create a Railway project, add a service connected to that repository and choose its main branch. The root Dockerfile builds Node 24 and installs locked production dependencies. The included `railway.toml` specifies the healthcheck.
-3. Attach a persistent volume to the service at **`/app/data`**. Set `DB_PATH=/app/data/tomato.db`. Keep exactly one running service replica; SQLite WAL is intentionally a single-host architecture.
-4. In the service's **Variables** set these values. Do not put actual secrets into Git.
+- **Public evaluation API:** https://tomato-live-ujze.onrender.com
+- **Interactive Swagger:** https://tomato-live-ujze.onrender.com/docs
+- **Health:** https://tomato-live-ujze.onrender.com/health
+- **OpenAPI JSON:** https://tomato-live-ujze.onrender.com/openapi.json
+
+The live service uses the root Dockerfile (Node 24, locked production dependencies), main branch, Singapore region, one replica, and the `/health` readiness endpoint. It reads Render's injected `PORT` and binds to `0.0.0.0`. Manual deploys keep the tested revision stable; redeploy explicitly after code/config changes.
+
+**Hosting limitation:** On Render's Free compute plan, the service spins down after 15 minutes without inbound traffic; cold starts can take about a minute. The local filesystem (including SQLite) is ephemeral, so all application data can be lost on spin-down, restart, or redeploy. A free deployment can be tested with freshly provisioned actors, but cannot guarantee uninterrupted availability or durable data through 31 January. To remove that limitation, choose an always-on paid web service and attach a persistent disk at `/app/data` (one replica). Do not use the free deployment for real customer data.
+
+### Reproduce deployment
+
+1. In Render, create a Web Service backed by the public GitHub repository's main branch, choose Docker runtime, root Dockerfile, and configure health check path `/health`.
+2. Set these values in the service's Environment settings. Never commit actual secrets.
 
 | Variable | Evaluation value |
 |---|---|
@@ -50,19 +59,17 @@ npm run simulate -- --orders 300 --riders 100
 | DISPATCH_RADIUS_KM | 5 |
 | BATCHING_ENABLED | true |
 | SURGE_ENABLED | true |
-| GEMINI_API_KEY | Optional private key for model-based function selection |
+| GEMINI_API_KEY | Optional private key for model-based function selection; set only via the service Environment page |
 | GEMINI_MODEL | gemini-2.5-flash (optional) |
 
-Railway supplies `PORT`; the server binds to `0.0.0.0`.
-
-5. Generate a public HTTPS domain for the service. Open its `/health`, `/docs` and `/openapi.json` in an incognito browser. Confirm the database persists through a controlled restart.
-6. Run the real HTTP simulator against the deployed server (this creates synthetic data):
+3. Deploy and confirm `/health`, `/docs`, and `/openapi.json` work without a signed-in browser.
+4. Run the real HTTP simulator against the deployment (creates synthetic test data):
    ```bash
-   node --env-file-if-exists=.env scripts/simulator.js --url https://YOUR-SERVICE --orders 300 --riders 100
+   node --env-file-if-exists=.env scripts/simulator.js --url https://tomato-live-ujze.onrender.com --orders 300 --riders 100
    ```
-7. Ensure your selected hosting plan has adequate credits/billing, persistent storage and no sleep/idle shutdown through **31 January**. Hosting availability and any charges depend on your own plan. Avoid serverless hosting that stops background jobs or closes long SSE connections. Do not submit until the public URL works.
+5. For durable evaluation hosting, attach the persistent disk **before** creating evaluation data, verify data survives a controlled restart, and ensure adequate billing/availability until 31 January. The included Dockerfile and Railway configuration also support a compatible single-replica host with a persistent volume.
 
-Official Railway references: [Dockerfile](https://docs.railway.com/builds/dockerfiles), [Volumes](https://docs.railway.com/volumes), [Services](https://docs.railway.com/services).
+Official Render references: [Web services](https://render.com/docs/web-services), [Free plan limitations](https://render.com/docs/free), [Persistent disks](https://render.com/docs/disks).
 
 ## Test logins / evaluator access
 
@@ -75,7 +82,7 @@ When `DEMO_ENABLED=true` at startup, these synthetic demo accounts are seeded wi
 | Rider | rider@tomato.demo |
 | Admin | admin@tomato.demo |
 
-Login at `POST /api/auth/login` with JSON `{"email":"customer@tomato.demo","password":"tomato-demo-only"}`. Copy the token to Swagger's **Authorize** dialog. Login as the relevant role when exercising other endpoints. Demo riders should send a fresh location ping before dispatch.
+Login at `POST /api/auth/login` with JSON `{"email":"customer@tomato.demo","password":"tomato-demo-only"}`. Copy the token to Swagger's **Authorize** dialog. Login as the relevant role when exercising other endpoints. The seeded demo rider is offline until its first real location ping; this prevents unattended demo accounts from consuming dispatch offers during a cold start.
 
 For automated tests, prefer `POST /api/eval/actors` (no token required when enabled); it creates fresh actors and their signed JWTs, isolated by IDs. The demo credentials and test webhook value are public **only for evaluation**. Disable both `EVAL_ENABLED` and `DEMO_ENABLED` outside a sandbox, rotate the mock payment secret, and provision a private admin via `ADMIN_EMAIL` and `ADMIN_PASSWORD` before using real data.
 
