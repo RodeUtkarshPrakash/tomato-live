@@ -20,7 +20,7 @@ async function fixture(t,options={}){
   const server=backend.app.listen(0,'127.0.0.1');
   await new Promise(r=>server.once('listening',r));
   const base='http://127.0.0.1:'+server.address().port;
-  t.after(async()=>{backend.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});});
+  t.after(async()=>{backend.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
   async function call(method,path,token,body,extra={}){
     const response=await fetch(base+path,{method,headers:{...(body!==undefined?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body)});
     return {status:response.status,body:await response.json(),headers:response.headers};
@@ -137,10 +137,16 @@ test('expired offer reassigns to next rider; late acceptance rejected',async t=>
 test('two SQLite connections cannot allocate two pending offers for one order',async t=>{
   const f=await fixture(t,{pollMs:10000});
   const a=await f.actors({rider_capacity:1});const o=await f.ready(a);
-  const db2=openDatabase(f.backend.config.dbPath);t.after(()=>db2.close());
-  dispatchOne(f.backend.db,o.id);
-  dispatchOne(db2,o.id);
-  assert.equal(db2.prepare("SELECT count(*) n FROM offers WHERE order_id=? AND status='PENDING'").get(o.id).n,1);
+  const db2=openDatabase(f.backend.config.dbPath);
+  try {
+    dispatchOne(f.backend.db,o.id);
+    dispatchOne(db2,o.id);
+    assert.equal(db2.prepare("SELECT count(*) n FROM offers WHERE order_id=? AND status='PENDING'").get(o.id).n,1);
+  } finally {
+    // Windows cannot remove a database directory while a second connection is open.
+    // Close it before fixture teardown, even when an assertion fails.
+    db2.close();
+  }
 });
 
 // Use a real HTTP SSE connection, not an in-memory emitter.
