@@ -53,8 +53,9 @@ function seedDemo(db,config){
     for(const role of ['customer','restaurant','rider','admin']){
       const email=role+'@tomato.demo';
       if(db.prepare('SELECT id FROM actors WHERE email=?').get(email))continue;
-      const a=addActor(db,{role,name:'Demo '+role,email,password_hash:hashPassword(config.demoPassword),capacity:role==='rider'?2:0,point});
-      if(role==='rider')updateLocation(db,a.id,point);
+      // Demo credentials exist immediately, but the demo rider is offline
+      // until that rider actually pings; otherwise it steals real test offers.
+      addActor(db,{role,name:'Demo '+role,email,password_hash:hashPassword(config.demoPassword),capacity:role==='rider'?2:0,point});
     }
   });
 }
