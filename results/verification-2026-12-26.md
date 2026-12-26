@@ -15,3 +15,7 @@ A full remote attempt using 100 riders and 300 orders aborted on a non-JSON HTTP
 The simulator now reports HTTP status and partial progress on errors and supports `--concurrency`, `--poll-ms`, `--lat` and `--lng`. Tests do not automatically bypass or retry rate limits.
 
 The free deployment is an evaluation sandbox. Persistent always-on hosting requires a separate plan/disk decision. Runtime support falls back to authorized deterministic tool routing if no Gemini key is configured.
+
+## Final live functional smoke test (after clean redeploy)
+
+**Passed:** public health and Swagger; test actor provisioning; order creation and signed payment; status READY and actual rider-offer acceptance; authenticated live SSE snapshot and rider movement with updated ETA; pickup and delivery; grounded support returned DELIVERED with both real tools and `mode=deterministic_tool_routing`. This functional smoke test is separate from the incomplete 300-order public benchmark above. No paid hosting or external model key was configured.
