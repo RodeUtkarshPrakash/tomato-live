@@ -1,0 +1,23 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> tomato-live@1.0.0 test
+> node --test --test-concurrency=1
+
+✔ auth, validation, legal transitions, idempotency and payment gate (269.308252ms)
+✔ signed webhook: forged, stale, wrong amount, replay rejected; one payment row (64.396491ms)
+✔ nearest rider, offline exclusion, simultaneous accept and capacity reservation (504.575126ms)
+✔ expired offer reassigns to next rider; late acceptance rejected (295.043038ms)
+✔ two SQLite connections cannot allocate two pending offers for one order (55.639143ms)
+✔ SSE delivers snapshots, location/ETA changes, statuses, and grounded support (107.279784ms)
+✔ rate limits location abuse but permits ordinary pings; validation rejects invalid coordinates (519.801161ms)
+✔ demo login and admin operations; evaluation flag can disable hook (412.994814ms)
+✔ parallel dispatch workers contend for the same four orders and two capacity slots (528.702341ms)
+✔ compatible orders share a two-order route; incompatible trips wait; surge pressure measured (282.835131ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3979.338754

@@ -1,0 +1,16 @@
+{
+  "riders": 100,
+  "orders": 300,
+  "created": 300,
+  "ready": 300,
+  "assigned": 300,
+  "delivered": 300,
+  "location_pings": 500,
+  "http_requests": 4794,
+  "double_assignment_or_capacity_violations": 0,
+  "assignment_p50_ms": 1180,
+  "assignment_p95_ms": 2593,
+  "max_assignment_ms": 3410,
+  "wall_seconds": 21.73,
+  "passed": true
+}
