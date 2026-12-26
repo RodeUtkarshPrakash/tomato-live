@@ -17,7 +17,11 @@ const external=arg('--url',process.env.BASE_URL);
 const webhookSecret=process.env.PAYMENT_WEBHOOK_SECRET??(external?null:'whsec_aiopen_r2_test');
 if(!webhookSecret)throw new Error('Set PAYMENT_WEBHOOK_SECRET for a remote simulator');
 if(!Number.isInteger(riderCount)||riderCount<1||riderCount>500||!Number.isInteger(orderCount)||orderCount<1||orderCount>2000)throw new Error('Invalid simulator size');
-const near={lat:22.5726,lng:88.3639};
+const near={lat:Number(arg('--lat','22.5726')),lng:Number(arg('--lng','88.3639'))};
+const maxConcurrent=Number(arg('--concurrency',external?'24':'200'));
+const pollMs=Number(arg('--poll-ms',external?'1000':'350'));
+if(!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>500||!Number.isFinite(pollMs)||pollMs<100)throw new Error('Invalid concurrency or poll cadence');
+if(!Number.isFinite(near.lat)||Math.abs(near.lat)>89.9||!Number.isFinite(near.lng)||Math.abs(near.lng)>179.9)throw new Error('Invalid simulator center');
 const prefix='sim-'+randomUUID();
 let backend,server,dir,base=external?.replace(/\/$/,'');
 if(!external){
@@ -32,12 +36,23 @@ const assignments=new Map(),latencies=[],readyTimes=new Map(),createdOrders=new 
 const started=performance.now();
 const now=()=>performance.now();
 const deadline=()=>started+durationMs;
+// Keep the remote runner's sockets bounded while still allowing genuine concurrent accepts.
+let inFlight=0;
+const waiters=[];
+const acquire=async()=>{if(inFlight<maxConcurrent){inFlight++;return;}await new Promise(resolve=>waiters.push(resolve));};
+const release=()=>{const next=waiters.shift();if(next)next();else inFlight--;};
+const statusCounts={};
 const request=async(method,path,token,body,headers={},allow=[])=>{
-  calls++;
-  const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},body:body===undefined?undefined:(typeof body==='string'?body:JSON.stringify(body)),signal:AbortSignal.timeout(10000)});
-  const data=await r.json();
-  if(!r.ok&&!allow.includes(r.status))throw new Error(method+' '+path+' '+r.status+' '+JSON.stringify(data));
-  return {status:r.status,data};
+  await acquire();
+  try{
+    calls++;
+    const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},body:body===undefined?undefined:(typeof body==='string'?body:JSON.stringify(body)),signal:AbortSignal.timeout(15000)});
+    statusCounts[r.status]=(statusCounts[r.status]??0)+1;
+    const raw=await r.text();let data;
+    try{data=JSON.parse(raw);}catch{throw new Error(method+' '+path+' HTTP '+r.status+' returned invalid JSON ('+raw.length+' bytes)');}
+    if(!r.ok&&!allow.includes(r.status))throw new Error(method+' '+path+' HTTP '+r.status+' '+JSON.stringify(data?.error??{}));
+    return {status:r.status,data};
+  }finally{release();}
 };
 const post=(path,token,body,headers)=>request('POST',path,token,body,headers);
 const change=(id,token,status)=>post('/api/orders/'+id+'/status',token,{status});
@@ -75,7 +90,7 @@ try{
         else{await change(id,rider.token,'DELIVERED');active.delete(id);finished++;}
       }
       if(finished===orderCount)break;
-      await sleep(350+index%5*25);
+      await sleep(pollMs+index%5*25);
     }
   })().catch(error=>{loopError??=error;stop=true;}));
   const indices=Array.from({length:orderCount},(_,i)=>i);
@@ -105,6 +120,9 @@ try{
   const report={riders:riderCount,orders:orderCount,created:createdOrders.size,ready:readyCount,assigned:assignments.size,delivered:finished,location_pings:pings,http_requests:calls,double_assignment_or_capacity_violations:violations,assignment_p50_ms:percentile(.5),assignment_p95_ms:percentile(.95),max_assignment_ms:percentile(1),wall_seconds:Number(((now()-started)/1000).toFixed(2)),passed:finished===orderCount&&assignments.size===orderCount&&violations===0};
   console.log(JSON.stringify(report,null,2));
   if(!report.passed)process.exitCode=1;
+}catch(error){
+  console.error(JSON.stringify({passed:false,error:error.message,created:createdOrders.size,ready:readyCount,assigned:assignments.size,delivered:finished,http_requests:calls,http_statuses:statusCounts},null,2));
+  process.exitCode=1;
 }finally{
   stop=true;await Promise.allSettled(riderLoops);
   if(backend){backend.close();await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true});}
