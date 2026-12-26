@@ -32,24 +32,30 @@ npm run simulate -- --orders 300 --riders 100
 - The simulator defaults to its own temporary database and server; it does not touch your application database.
 - Building/running with Docker is also supported. Supply environment variables and a writable volume for `DB_PATH`.
 
-## Deployment (Render, one replica)
+## Public deployment (Azure VM, one replica)
 
-- **Public evaluation API:** https://tomato-live-ujze.onrender.com
-- **Interactive Swagger:** https://tomato-live-ujze.onrender.com/docs
-- **Health:** https://tomato-live-ujze.onrender.com/health
-- **OpenAPI JSON:** https://tomato-live-ujze.onrender.com/openapi.json
+- **Public evaluation API:** https://tomato-live-utkarsh.indiasouthcentral.cloudapp.azure.com
+- **Interactive Swagger:** https://tomato-live-utkarsh.indiasouthcentral.cloudapp.azure.com/docs/
+- **Health:** https://tomato-live-utkarsh.indiasouthcentral.cloudapp.azure.com/health
+- **OpenAPI JSON:** https://tomato-live-utkarsh.indiasouthcentral.cloudapp.azure.com/openapi.json
 
-The live service uses the root Dockerfile (Node 24, locked production dependencies), main branch, Singapore region, one replica, and the `/health` readiness endpoint. It reads Render's injected `PORT` and binds to `0.0.0.0`. Manual deploys keep the tested revision stable; redeploy explicitly after code/config changes.
+The evaluation service runs the root Dockerfile (Node.js 24, locked production dependencies) on an Azure for Students Ubuntu 24.04 VM in India South Central, Standard B2als_v2 (2 vCPU, 4 GiB RAM). The tested revision is `498c15bc3979a00ae912121027bd61e583195677`; subsequent documentation-only commits do not require a redeploy. Caddy terminates public HTTPS and proxies requests to the private Docker network, without buffering SSE. Port 3000 is not exposed publicly; only HTTP/HTTPS are open for the application. The VM uses a static public IP and DNS name.
 
-**Hosting limitation:** On Render's Free compute plan, the service spins down after 15 minutes without inbound traffic; cold starts can take about a minute. The local filesystem (including SQLite) is ephemeral, so all application data can be lost on spin-down, restart, or redeploy. A free deployment can be tested with freshly provisioned actors, but cannot guarantee uninterrupted availability or durable data through 31 January. To remove that limitation, choose an always-on paid web service and attach a persistent disk at `/app/data` (one replica). Do not use the free deployment for real customer data.
+The SQLite database and certificate data are bind-mounted on the VM's managed, non-ephemeral OS disk. Docker starts on boot and both containers use `--restart unless-stopped`. VM auto-shutdown is disabled. This removes the free Render inactivity spin-down and ephemeral filesystem limitations. Hosting is funded by Azure student credits, with enough credit at provisioning ($100) for the intended evaluation window through 31 January 2027 under normal usage. Monitor the credit balance and keep the spending limit enabled; this single VM is not a high-availability SLA or an unconditional uptime guarantee.
 
-### Reproduce deployment
+### Live verification (26 December 2026)
 
-1. In Render, create a Web Service backed by the public GitHub repository's main branch, choose Docker runtime, root Dockerfile, and configure health check path `/health`.
-2. Set these values in the service's Environment settings. Never commit actual secrets.
+The public health and Swagger endpoints worked in a signed-out incognito browser. A Windows client completed a real HTTPS simulation of **300 orders / 100 riders**, with all 300 created, ready, assigned and delivered; **0 observed double-assignment or capacity violations**, 400 location pings, 3,534 HTTP requests, P50 1,337 ms, P95 2,130 ms, maximum 2,383 ms and 17.16 s wall time. See [verification results](results/verification-2026-12-26.md). The simulator checks assignment/capacity from HTTP observations remotely; the local test suite additionally checks database invariants. Model-backed tool selection is not enabled on this deployment (no Gemini key); the real read-only tools operate through deterministic grounded routing.
+
+### Reproduce the Azure deployment
+
+1. Provision an always-on Ubuntu VM with a managed persistent OS disk, static public IP/DNS, inbound TCP 80 and 443, and no public access to the application port. Install Docker and Git, enable Docker at boot, clone the repository and build the root Dockerfile with `docker build -t tomato-live:eval .`.
+2. Create a private environment file outside the repository (permissions 0600). Generate `JWT_SECRET` with a cryptographically random value. Set the following evaluation configuration:
 
 | Variable | Evaluation value |
 |---|---|
+| NODE_ENV | production |
+| PORT | 3000 |
 | JWT_SECRET | Your generated random secret, minimum 32 characters |
 | PAYMENT_WEBHOOK_SECRET | whsec_aiopen_r2_test (public mock test value specified in the brief) |
 | EVAL_ENABLED | true |
@@ -59,17 +65,31 @@ The live service uses the root Dockerfile (Node 24, locked production dependenci
 | DISPATCH_RADIUS_KM | 5 |
 | BATCHING_ENABLED | true |
 | SURGE_ENABLED | true |
-| GEMINI_API_KEY | Optional private key for model-based function selection; set only via the service Environment page |
+| GEMINI_API_KEY | Optional private key for model-based function selection; not set on the evaluation VM |
 | GEMINI_MODEL | gemini-2.5-flash (optional) |
 
-3. Deploy and confirm `/health`, `/docs`, and `/openapi.json` work without a signed-in browser.
-4. Run the real HTTP simulator against the deployment (creates synthetic test data):
-   ```bash
-   node --env-file-if-exists=.env scripts/simulator.js --url https://tomato-live-ujze.onrender.com --orders 300 --riders 100
-   ```
-5. For durable evaluation hosting, attach the persistent disk **before** creating evaluation data, verify data survives a controlled restart, and ensure adequate billing/availability until 31 January. The included Dockerfile and Railway configuration also support a compatible single-replica host with a persistent volume.
+3. Create a Docker network and run the backend with the persistent data directory bind-mounted at `/app/data`:
 
-Official Render references: [Web services](https://render.com/docs/web-services), [Free plan limitations](https://render.com/docs/free), [Persistent disks](https://render.com/docs/disks).
+   ```bash
+   docker network create tomato-net
+   docker run -d --name tomato-api --restart unless-stopped --network tomato-net \
+     --env-file /etc/tomato-live/backend.env \
+     -v /var/lib/tomato-live/data:/app/data tomato-live:eval
+   ```
+
+4. Configure Caddy with the actual public DNS name and `reverse_proxy tomato-api:3000` with `flush_interval -1`. Run `caddy:2-alpine` on the same network, publish TCP ports 80 and 443, bind-mount the Caddyfile and persistent `/data` and `/config` directories, and set `--restart unless-stopped`. Ensure the DNS resolves to the VM and both public ports are accessible for certificate provisioning.
+5. Verify `/health`, `/docs/`, and `/openapi.json`, and run a synthetic remote simulation using the public mock signing value. In Windows Command Prompt:
+
+   ```cmd
+   set "PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test"
+   npm run simulate -- --url https://tomato-live-utkarsh.indiasouthcentral.cloudapp.azure.com --orders 300 --riders 100 --timeout 180000 --lat 19.076 --lng 72.8777
+   ```
+
+6. Monitor VM availability and student credits through the evaluation window; back up the data directory if needed. Verify persistence under a controlled restart before relying on it for real data. The live application is an evaluation sandbox, not a real customer deployment.
+
+### Backup deployment (Render Free)
+
+The previous deployment remains available at https://tomato-live-ujze.onrender.com (Swagger: https://tomato-live-ujze.onrender.com/docs). Free Render can spin down after inactivity and lose data on restart or redeploy. It is **not** the primary evaluation link. Its earlier full public stress test did not pass; see [verification results](results/verification-2026-12-26.md). Use the Azure URL above.
 
 ## Test logins / evaluator access
 
@@ -168,7 +188,7 @@ The state is monotonic: no backward transitions and no transitions from terminal
 
 ## Tests
 
-`npm test` runs Node's integration test runner using a temporary database and actual HTTP requests. Tests exercise authorization, idempotency, illegal state transitions, payment signature/replay, offline and nearest rider logic, timeout failover, atomic concurrent accepting, independent dispatch workers, SSE, grounded support, route compatibility and rate limiting. See `results/` for local execution reports.
+`npm test` runs Node's integration test runner using a temporary database and actual HTTP requests. Tests exercise authorization, idempotency, illegal state transitions, payment signature/replay, offline and nearest rider logic, timeout failover, atomic concurrent accepting, independent dispatch workers, SSE, grounded support, route compatibility and rate limiting. See `results/` for local and live execution reports.
 
 The simulator creates every order, signs each payment, progresses the lifecycle, continuously pings riders at five-second intervals, accepts real offers and completes deliveries. It verifies one assignment per order and capacity, and audits database invariants when running locally. Remote simulations must use the evaluator webhook secret and provision actors on your test deployment. Simulation pickup/delivery intervals are accelerated; the measured time is API test throughput, not real-world travel time or proof of 50,000 daily orders at sustained production scale.
 
